@@ -1,50 +1,89 @@
-# [PROJECT_NAME] Constitution
-<!-- Example: Spec Constitution, TaskFlow Constitution, etc. -->
+<!--
+  SYNC IMPACT REPORT
+  ==================
+  Version change: 0.0.0 → 1.0.0 (MAJOR - initial constitution ratification)
+
+  Modified principles: N/A (initial creation)
+
+  Added sections:
+  - Core Principles (3 principles: API-First, Test Coverage, Security)
+  - Technology Constraints
+  - Development Workflow
+  - Governance
+
+  Removed sections:
+  - Principles 4 & 5 from template (user requested bare minimum)
+
+  Templates status:
+  - .specify/templates/plan-template.md ✅ compatible (Constitution Check section present)
+  - .specify/templates/spec-template.md ✅ compatible (no changes needed)
+  - .specify/templates/tasks-template.md ✅ compatible (no changes needed)
+
+  Deferred items: None
+-->
+
+# Patient Registration System Constitution
 
 ## Core Principles
 
-### [PRINCIPLE_1_NAME]
-<!-- Example: I. Library-First -->
-[PRINCIPLE_1_DESCRIPTION]
-<!-- Example: Every feature starts as a standalone library; Libraries must be self-contained, independently testable, documented; Clear purpose required - no organizational-only libraries -->
+### I. API-First Design
 
-### [PRINCIPLE_2_NAME]
-<!-- Example: II. CLI Interface -->
-[PRINCIPLE_2_DESCRIPTION]
-<!-- Example: Every library exposes functionality via CLI; Text in/out protocol: stdin/args → stdout, errors → stderr; Support JSON + human-readable formats -->
+All backend functionality MUST be exposed through well-defined REST API endpoints:
 
-### [PRINCIPLE_3_NAME]
-<!-- Example: III. Test-First (NON-NEGOTIABLE) -->
-[PRINCIPLE_3_DESCRIPTION]
-<!-- Example: TDD mandatory: Tests written → User approved → Tests fail → Then implement; Red-Green-Refactor cycle strictly enforced -->
+- Every feature MUST have a documented API contract before implementation
+- API endpoints MUST use consistent naming conventions (kebab-case for URLs)
+- All API responses MUST use JSON format with consistent error structure
+- Backend and frontend MUST communicate exclusively through the defined API layer
 
-### [PRINCIPLE_4_NAME]
-<!-- Example: IV. Integration Testing -->
-[PRINCIPLE_4_DESCRIPTION]
-<!-- Example: Focus areas requiring integration tests: New library contract tests, Contract changes, Inter-service communication, Shared schemas -->
+**Rationale**: Enables independent frontend/backend development and future integrations.
 
-### [PRINCIPLE_5_NAME]
-<!-- Example: V. Observability, VI. Versioning & Breaking Changes, VII. Simplicity -->
-[PRINCIPLE_5_DESCRIPTION]
-<!-- Example: Text I/O ensures debuggability; Structured logging required; Or: MAJOR.MINOR.BUILD format; Or: Start simple, YAGNI principles -->
+### II. Test Coverage
 
-## [SECTION_2_NAME]
-<!-- Example: Additional Constraints, Security Requirements, Performance Standards, etc. -->
+Critical paths MUST have automated test coverage:
 
-[SECTION_2_CONTENT]
-<!-- Example: Technology stack requirements, compliance standards, deployment policies, etc. -->
+- API endpoints MUST have contract tests validating request/response schemas
+- Business logic MUST have unit tests for core functions
+- Tests MUST pass before code is merged to main branch
+- Test failures MUST block deployment
 
-## [SECTION_3_NAME]
-<!-- Example: Development Workflow, Review Process, Quality Gates, etc. -->
+**Rationale**: Prevents regressions and ensures system reliability.
 
-[SECTION_3_CONTENT]
-<!-- Example: Code review requirements, testing gates, deployment approval process, etc. -->
+### III. Security Fundamentals
+
+All code MUST follow security best practices:
+
+- User input MUST be validated and sanitized before processing
+- Sensitive data MUST NOT be logged or exposed in error messages
+- Authentication MUST be required for protected endpoints
+- Database queries MUST use parameterized statements (no raw SQL concatenation)
+
+**Rationale**: Protects patient data and maintains system integrity.
+
+## Technology Constraints
+
+Web application architecture requirements:
+
+- **Structure**: Separate `backend/` and `frontend/` directories
+- **API Format**: RESTful JSON APIs
+- **Error Handling**: Consistent error response format across all endpoints
+- **Configuration**: Environment-based configuration (no hardcoded secrets)
+
+## Development Workflow
+
+Minimum process requirements:
+
+- **Branching**: Feature branches for all changes
+- **Review**: Code changes require review before merge
+- **Testing**: Run test suite before merging
+- **Documentation**: API changes require updated endpoint documentation
 
 ## Governance
-<!-- Example: Constitution supersedes all other practices; Amendments require documentation, approval, migration plan -->
 
-[GOVERNANCE_RULES]
-<!-- Example: All PRs/reviews must verify compliance; Complexity must be justified; Use [GUIDANCE_FILE] for runtime development guidance -->
+This constitution defines non-negotiable standards for the project:
 
-**Version**: [CONSTITUTION_VERSION] | **Ratified**: [RATIFICATION_DATE] | **Last Amended**: [LAST_AMENDED_DATE]
-<!-- Example: Version: 2.1.1 | Ratified: 2025-06-13 | Last Amended: 2025-07-16 -->
+- All implementation plans MUST pass Constitution Check before proceeding
+- Violations MUST be documented with justification in Complexity Tracking
+- Amendments require updating this document and notifying team members
+- Version follows semantic versioning (MAJOR.MINOR.PATCH)
+
+**Version**: 1.0.0 | **Ratified**: 2026-02-07 | **Last Amended**: 2026-02-07

@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Hospital API - RapiDoc</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <script type="module" src="https://unpkg.com/rapidoc/dist/rapidoc-min.js"></script>
+</head>
+<body>
+    <rapi-doc
+        spec-url="/api/v3/api-docs"
+        theme="dark"
+        bg-color="#1e1e2e"
+        text-color="#f8f8f2"
+        primary-color="#6366f1"
+        nav-bg-color="#181825"
+        nav-text-color="#cdd6f4"
+        nav-hover-bg-color="#313244"
+        nav-hover-text-color="#f5e0dc"
+        nav-accent-color="#f5c2e7"
+        render-style="focused"
+        schema-style="table"
+        schema-expand-level="1"
+        show-header="true"
+        show-info="true"
+        allow-authentication="true"
+        allow-server-selection="true"
+        allow-api-list-style-selection="true"
+        show-method-in-nav-bar="as-colored-text"
+        use-path-in-nav-bar="true"
+        heading-text="Hospital Patient Registration API"
+        regular-font="Roboto, sans-serif"
+        mono-font="Fira Code, monospace"
+    >
+        <div slot="nav-logo" style="padding: 20px; text-align: center;">
+            <span style="font-size: 24px; font-weight: bold; color: #f5c2e7;">Hospital API</span>
+        </div>
+    </rapi-doc>
+</body>
+</html>

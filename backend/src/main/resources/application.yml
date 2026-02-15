@@ -1,0 +1,81 @@
+spring:
+  application:
+    name: patient-registration
+
+  # Static resources
+  web:
+    resources:
+      static-locations: classpath:/static/
+      add-mappings: true
+
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5434/patient_registration}
+    username: ${DATABASE_USERNAME:hospital_app}
+    password: ${DATABASE_PASSWORD:dev_password_123}
+    driver-class-name: org.postgresql.Driver
+
+  jpa:
+    hibernate:
+      ddl-auto: update
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+        format_sql: true
+    show-sql: false
+    open-in-view: false
+
+  flyway:
+    enabled: false
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+    deserialization:
+      fail-on-unknown-properties: false
+
+server:
+  port: 8096
+  servlet:
+    context-path: /api
+
+# JWT Configuration
+jwt:
+  secret: ${JWT_SECRET:your-256-bit-secret-key-here-change-in-production-must-be-at-least-256-bits}
+  expiration: ${JWT_EXPIRATION:900}
+
+# OPA Configuration
+opa:
+  url: ${OPA_URL:http://localhost:8181}
+  policy-path: ${OPA_POLICY_PATH:/v1/data}
+  timeout: ${OPA_TIMEOUT:5000}
+
+# Logging
+logging:
+  level:
+    root: INFO
+    com.hospital.registration: DEBUG
+    org.springframework.security: INFO
+    org.hibernate.SQL: DEBUG
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n"
+
+# Actuator
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      show-details: when_authorized
+
+# SpringDoc / Swagger
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    operations-sorter: method
+    tags-sorter: alpha

@@ -1,0 +1,1764 @@
+openapi: 3.1.0
+info:
+  title: Hospital Patient Registration API
+  description: |
+    REST API for patient registration and visit management with catalog-driven
+    policy enforcement using OPA (Open Policy Agent).
+
+    ## Authorization Model
+
+    This API implements a multi-layer authorization model:
+    - **PEP-2**: API-level authorization (role-based action control)
+    - **PEP-3**: Field-level filtering (purpose-based data masking)
+    - **PEP-4**: Obligation enforcement (emergency access justification)
+
+    ## Required Headers
+
+    | Header | Required | Description |
+    |--------|----------|-------------|
+    | `Authorization` | Yes | Bearer JWT token |
+    | `X-Access-Purpose` | Yes* | Purpose of data access (REGISTRATION, TREATMENT, BILLING, AUDIT, EMERGENCY) |
+    | `X-Emergency-Justification` | Conditional | Required when purpose is EMERGENCY (min 10 chars) |
+
+    ## Dataset Catalog
+
+    | Dataset | Classification | Sensitivity |
+    |---------|----------------|-------------|
+    | DS-001 (patients) | PHI | HIGH |
+    | DS-002 (visits) | PHI | HIGH |
+    | DS-003 (users) | INTERNAL | MEDIUM |
+    | DS-004 (departments) | REFERENCE | LOW |
+    | DS-005 (doctors) | INTERNAL | MEDIUM |
+    | DS-006 (audit_logs) | COMPLIANCE | HIGH |
+
+    ## API Call Graph
+
+    ```
+    ┌─────────────────────────────────────────────────────────────────────────────┐
+    │                         API CALL GRAPH                                       │
+    ├─────────────────────────────────────────────────────────────────────────────┤
+    │                                                                              │
+    │  ┌──────────────┐                                                           │
+    │  │   Frontend   │                                                           │
+    │  └──────┬───────┘                                                           │
+    │         │                                                                    │
+    │         ▼                                                                    │
+    │  ┌──────────────────────────────────────────────────────────────────────┐   │
+    │  │                    Authentication Flow                                │   │
+    │  │  POST /auth/login ──────────────────────────────────────────────────▶│   │
+    │  │       │                                                              │   │
+    │  │       ▼                                                              │   │
+    │  │  ┌─────────┐    ┌─────────┐    ┌─────────┐                          │   │
+    │  │  │  JWT    │───▶│ PEP-1   │───▶│ Session │                          │   │
+    │  │  │ Token   │    │ Filter  │    │ Active  │                          │   │
+    │  │  └─────────┘    └─────────┘    └─────────┘                          │   │
+    │  └──────────────────────────────────────────────────────────────────────┘   │
+    │         │                                                                    │
+    │         ▼                                                                    │
+    │  ┌──────────────────────────────────────────────────────────────────────┐   │
+    │  │                    Patient Operations                                 │   │
+    │  │                                                                       │   │
+    │  │  GET /patients ──────┬──────────────────────────────────────────────▶│   │
+    │  │       │              │                                               │   │
+    │  │       │         ┌────┴────┐    ┌─────────┐    ┌─────────┐           │   │
+    │  │       │         │ PEP-2   │───▶│ PEP-3   │───▶│ PEP-4   │           │   │
+    │  │       │         │ AuthZ   │    │ Fields  │    │ Oblig.  │           │   │
+    │  │       │         └─────────┘    └─────────┘    └─────────┘           │   │
+    │  │       │                                                              │   │
+    │  │  POST /patients ─────────────────────────────────────────────────────│   │
+    │  │       │         [FRONT_DESK, ADMIN only]                            │   │
+    │  │       │                                                              │   │
+    │  │  GET /patients/{id} ─────────────────────────────────────────────────│   │
+    │  │       │         [All roles, field-filtered by purpose]              │   │
+    │  │       │                                                              │   │
+    │  │  PUT /patients/{id} ─────────────────────────────────────────────────│   │
+    │  │       │         [FRONT_DESK, ADMIN only]                            │   │
+    │  │       │                                                              │   │
+    │  │  DELETE /patients/{id} ──────────────────────────────────────────────│   │
+    │  │                 [ADMIN only]                                         │   │
+    │  └──────────────────────────────────────────────────────────────────────┘   │
+    │         │                                                                    │
+    │         ▼                                                                    │
+    │  ┌──────────────────────────────────────────────────────────────────────┐   │
+    │  │                    Visit Operations                                   │   │
+    │  │                                                                       │   │
+    │  │  GET /patients/{id}/visits ──────────────────────────────────────────│   │
+    │  │       │         [All roles]                                          │   │
+    │  │       │                                                              │   │
+    │  │  POST /patients/{id}/visits ─────────────────────────────────────────│   │
+    │  │       │         [FRONT_DESK, ADMIN only]                            │   │
+    │  │       │                                                              │   │
+    │  │  PUT /visits/{id} ───────────────────────────────────────────────────│   │
+    │  │       │         [NURSE, DOCTOR, ADMIN only]                         │   │
+    │  │       │                                                              │   │
+    │  │  DELETE /visits/{id} ────────────────────────────────────────────────│   │
+    │  │                 [ADMIN only]                                         │   │
+    │  └──────────────────────────────────────────────────────────────────────┘   │
+    │         │                                                                    │
+    │         ▼                                                                    │
+    │  ┌──────────────────────────────────────────────────────────────────────┐   │
+    │  │                    Reference Data                                     │   │
+    │  │                                                                       │   │
+    │  │  GET /departments ───────────────────────────────────────────────────│   │
+    │  │       │         [All authenticated users]                           │   │
+    │  │       │                                                              │   │
+    │  │  GET /doctors ───────────────────────────────────────────────────────│   │
+    │  │                 [All authenticated users]                            │   │
+    │  └──────────────────────────────────────────────────────────────────────┘   │
+    │         │                                                                    │
+    │         ▼                                                                    │
+    │  ┌──────────────────────────────────────────────────────────────────────┐   │
+    │  │                    Audit & Compliance                                 │   │
+    │  │                                                                       │   │
+    │  │  GET /audit-logs ────────────────────────────────────────────────────│   │
+    │  │       │         [ADMIN only]                                         │   │
+    │  │       │                                                              │   │
+    │  │  GET /compliance/reports ────────────────────────────────────────────│   │
+    │  │                 [ADMIN only]                                         │   │
+    │  └──────────────────────────────────────────────────────────────────────┘   │
+    │                                                                              │
+    └─────────────────────────────────────────────────────────────────────────────┘
+    ```
+
+  version: 2.0.0
+  license:
+    name: Proprietary
+    identifier: LicenseRef-Hospital-Internal
+  contact:
+    name: Hospital IT Team
+    email: it-support@hospital.example.com
+
+servers:
+  - url: http://localhost:8096/api
+    description: Development server
+  - url: https://api.hospital.example.com/api
+    description: Production server
+
+tags:
+  - name: Authentication
+    description: User authentication and session management
+  - name: Patients
+    description: "Patient registration and management (Dataset: DS-001). Required Purpose: REGISTRATION, TREATMENT, BILLING, or EMERGENCY"
+  - name: Visits
+    description: "Patient visit tracking (Dataset: DS-002). Required Purpose: REGISTRATION, TREATMENT, or EMERGENCY"
+  - name: Reference Data
+    description: Departments and doctors lookup (Datasets DS-004 and DS-005)
+  - name: Audit
+    description: "Audit logs and compliance reporting (Dataset: DS-006). Restricted to ADMIN role only"
+  - name: Policy
+    description: Policy decision endpoints for UI authorization
+
+paths:
+  /auth/login:
+    post:
+      tags:
+        - Authentication
+      summary: Authenticate user and obtain JWT token
+      description: |
+        Validates credentials and returns a JWT token for subsequent API calls.
+
+        **Rate Limit**: 5 attempts per minute per IP
+      operationId: login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            examples:
+              admin:
+                summary: Admin login
+                value:
+                  username: admin
+                  password: admin123
+              frontdesk:
+                summary: Front desk login
+                value:
+                  username: frontdesk
+                  password: frontdesk123
+      responses:
+        '200':
+          description: Successful authentication
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+          headers:
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
+        '401':
+          description: Invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /auth/logout:
+    post:
+      tags:
+        - Authentication
+      summary: Invalidate current session
+      operationId: logout
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Successfully logged out
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/me:
+    get:
+      tags:
+        - Authentication
+      summary: Get current user info and permissions
+      description: |
+        Returns the authenticated user's profile and their allowed actions
+        based on role and current policy decisions.
+      operationId: getCurrentUser
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Current user information with permissions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserInfoWithPermissions'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/refresh:
+    post:
+      tags:
+        - Authentication
+      summary: Refresh JWT token
+      description: |
+        Extends the session by issuing a new JWT token. The old token
+        remains valid until its original expiration.
+      operationId: refreshToken
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: New token issued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /patients:
+    get:
+      tags:
+        - Patients
+      summary: Search patients with field-level filtering
+      description: |
+        Returns paginated patient list with fields masked based on access purpose.
+
+        **PEP-3 Active**: Sensitive fields (name, DOB, phone) may be masked
+        depending on your role and declared purpose.
+      operationId: searchPatients
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/X-Access-Purpose'
+        - $ref: '#/components/parameters/X-Emergency-Justification'
+        - name: q
+          in: query
+          description: Search query (patient ID, name, or phone)
+          schema:
+            type: string
+            examples:
+              - PAT-123
+              - John Doe
+              - 555-123
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: List of patients (fields filtered by purpose)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PatientSearchResponse'
+              examples:
+                fullAccess:
+                  summary: Full access (REGISTRATION purpose)
+                  value:
+                    content:
+                      - id: 550e8400-e29b-41d4-a716-446655440000
+                        patientId: PAT-550e8400-e29b-41d4-a716-446655440000
+                        fullName: John Doe
+                        dateOfBirth: "1990-05-15"
+                        phone: "555-123-4567"
+                    page: 0
+                    size: 20
+                    totalElements: 1
+                    totalPages: 1
+                maskedAccess:
+                  summary: Masked access (BILLING purpose)
+                  value:
+                    content:
+                      - id: 550e8400-e29b-41d4-a716-446655440000
+                        patientId: PAT-550e8400-e29b-41d4-a716-446655440000
+                        fullName: "***"
+                        dateOfBirth: "****-**-**"
+                        phone: "***-***-****"
+                    page: 0
+                    size: 20
+                    totalElements: 1
+                    totalPages: 1
+          headers:
+            X-Policy-Decision-Id:
+              $ref: '#/components/headers/X-Policy-Decision-Id'
+            X-Fields-Masked:
+              $ref: '#/components/headers/X-Fields-Masked'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+    post:
+      tags:
+        - Patients
+      summary: Register new patient
+      description: |
+        Creates a new patient record. Duplicate detection is performed
+        based on name and date of birth.
+
+        **Allowed Roles**: FRONT_DESK, ADMIN
+      operationId: createPatient
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/X-Access-Purpose'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePatientRequest'
+      responses:
+        '201':
+          description: Patient created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Patient'
+          headers:
+            Location:
+              description: URL of the created patient
+              schema:
+                type: string
+                format: uri
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Potential duplicate patient detected
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DuplicateWarningResponse'
+
+  /patients/{patientId}:
+    get:
+      tags:
+        - Patients
+      summary: Get patient by ID with field filtering
+      operationId: getPatient
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PatientId'
+        - $ref: '#/components/parameters/X-Access-Purpose'
+        - $ref: '#/components/parameters/X-Emergency-Justification'
+      responses:
+        '200':
+          description: Patient details (fields filtered by purpose)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PatientDetail'
+          headers:
+            X-Policy-Decision-Id:
+              $ref: '#/components/headers/X-Policy-Decision-Id'
+            X-Fields-Masked:
+              $ref: '#/components/headers/X-Fields-Masked'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '428':
+          $ref: '#/components/responses/ObligationRequired'
+
+    put:
+      tags:
+        - Patients
+      summary: Update patient details
+      description: |
+        Updates an existing patient record.
+
+        **Allowed Roles**: FRONT_DESK, ADMIN
+      operationId: updatePatient
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PatientId'
+        - $ref: '#/components/parameters/X-Access-Purpose'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdatePatientRequest'
+      responses:
+        '200':
+          description: Patient updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Patient'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    delete:
+      tags:
+        - Patients
+      summary: Delete patient record
+      description: |
+        Soft-deletes a patient record. Requires ADMIN role.
+
+        **Allowed Roles**: ADMIN only
+
+        **Obligation**: Requires audit justification
+      operationId: deletePatient
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PatientId'
+        - $ref: '#/components/parameters/X-Access-Purpose'
+        - name: X-Delete-Justification
+          in: header
+          required: true
+          description: Reason for deletion (required for compliance)
+          schema:
+            type: string
+            minLength: 10
+      responses:
+        '204':
+          description: Patient deleted successfully
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '428':
+          $ref: '#/components/responses/ObligationRequired'
+
+  /patients/{patientId}/visits:
+    get:
+      tags:
+        - Visits
+      summary: Get patient visit history
+      operationId: getPatientVisits
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PatientId'
+        - $ref: '#/components/parameters/X-Access-Purpose'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: List of patient visits
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    post:
+      tags:
+        - Visits
+      summary: Record new visit
+      description: |
+        Creates a new visit record for a patient.
+
+        **Allowed Roles**: FRONT_DESK, ADMIN
+      operationId: createVisit
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PatientId'
+        - $ref: '#/components/parameters/X-Access-Purpose'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateVisitRequest'
+      responses:
+        '201':
+          description: Visit recorded successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Visit'
+          headers:
+            Location:
+              description: URL of the created visit
+              schema:
+                type: string
+                format: uri
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /visits/{visitId}:
+    get:
+      tags:
+        - Visits
+      summary: Get visit by ID
+      operationId: getVisit
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/VisitId'
+        - $ref: '#/components/parameters/X-Access-Purpose'
+      responses:
+        '200':
+          description: Visit details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Visit'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    put:
+      tags:
+        - Visits
+      summary: Update visit details
+      description: |
+        Updates an existing visit record (e.g., adding notes).
+
+        **Allowed Roles**: NURSE, DOCTOR, ADMIN
+      operationId: updateVisit
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/VisitId'
+        - $ref: '#/components/parameters/X-Access-Purpose'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateVisitRequest'
+      responses:
+        '200':
+          description: Visit updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Visit'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    delete:
+      tags:
+        - Visits
+      summary: Delete visit record
+      description: |
+        Soft-deletes a visit record. Requires ADMIN role.
+
+        **Allowed Roles**: ADMIN only
+      operationId: deleteVisit
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/VisitId'
+        - $ref: '#/components/parameters/X-Access-Purpose'
+      responses:
+        '204':
+          description: Visit deleted successfully
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /departments:
+    get:
+      tags:
+        - Reference Data
+      summary: Get all active departments
+      operationId: getDepartments
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: List of departments
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Department'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /doctors:
+    get:
+      tags:
+        - Reference Data
+      summary: Get all active doctors
+      operationId: getDoctors
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: departmentId
+          in: query
+          description: Filter by department
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: List of doctors
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Doctor'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /audit-logs:
+    get:
+      tags:
+        - Audit
+      summary: Query audit logs
+      description: |
+        Returns audit log entries. Restricted to ADMIN role.
+
+        **Dataset**: DS-006 (audit_logs)
+        **Allowed Roles**: ADMIN only
+      operationId: getAuditLogs
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/X-Access-Purpose'
+        - name: startDate
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: endDate
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: userId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: action
+          in: query
+          schema:
+            type: string
+            enum:
+              - PATIENT_CREATE
+              - PATIENT_READ
+              - PATIENT_UPDATE
+              - PATIENT_DELETE
+              - VISIT_CREATE
+              - VISIT_READ
+              - VISIT_UPDATE
+              - LOGIN
+              - LOGOUT
+              - POLICY_DECISION
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: Audit log entries
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditLogResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /compliance/reports:
+    get:
+      tags:
+        - Audit
+      summary: Get compliance reports
+      description: |
+        Returns compliance summary reports. Restricted to ADMIN role.
+
+        **Allowed Roles**: ADMIN only
+      operationId: getComplianceReports
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/X-Access-Purpose'
+        - name: reportType
+          in: query
+          required: true
+          schema:
+            type: string
+            enum:
+              - ACCESS_SUMMARY
+              - EMERGENCY_ACCESS
+              - POLICY_VIOLATIONS
+              - DATA_EXPORT
+      responses:
+        '200':
+          description: Compliance report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComplianceReport'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /policy/permissions:
+    get:
+      tags:
+        - Policy
+      summary: Get current user's permissions
+      description: |
+        Returns the list of allowed actions for the current user
+        based on their role. Used by the frontend for UI authorization (PEP-1).
+      operationId: getUserPermissions
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: User permissions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserPermissions'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /policy/check:
+    post:
+      tags:
+        - Policy
+      summary: Check if action is allowed
+      description: |
+        Evaluates a policy decision for a specific action. Used by the
+        frontend to determine if UI elements should be shown/enabled.
+      operationId: checkPolicy
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PolicyCheckRequest'
+      responses:
+        '200':
+          description: Policy decision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyCheckResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+# Webhooks for real-time audit notifications
+webhooks:
+  auditEvent:
+    post:
+      summary: Audit event notification
+      description: |
+        Sent to configured webhook endpoints when significant
+        security events occur (emergency access, policy violations, etc.)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuditWebhookPayload'
+      responses:
+        '200':
+          description: Webhook processed successfully
+
+  policyViolation:
+    post:
+      summary: Policy violation notification
+      description: |
+        Sent when a user attempts an unauthorized action.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PolicyViolationWebhookPayload'
+      responses:
+        '200':
+          description: Webhook processed successfully
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        JWT token obtained from /auth/login endpoint.
+
+        Token payload includes:
+        - `sub`: User ID
+        - `role`: User role (FRONT_DESK, NURSE, DOCTOR, ADMIN)
+        - `exp`: Expiration timestamp (15 minutes from issue)
+
+  headers:
+    X-RateLimit-Remaining:
+      description: Number of requests remaining in the current rate limit window
+      schema:
+        type: integer
+    X-Policy-Decision-Id:
+      description: Unique ID of the policy decision for audit purposes
+      schema:
+        type: string
+        format: uuid
+    X-Fields-Masked:
+      description: Comma-separated list of fields that were masked in the response
+      schema:
+        type: string
+        examples:
+          - fullName,dateOfBirth,phone
+
+  parameters:
+    PatientId:
+      name: patientId
+      in: path
+      required: true
+      description: Patient ID (PAT-{uuid} format)
+      schema:
+        type: string
+        pattern: '^PAT-[a-f0-9-]{36}$'
+
+    VisitId:
+      name: visitId
+      in: path
+      required: true
+      description: Visit ID (UUID format)
+      schema:
+        type: string
+        format: uuid
+
+    X-Access-Purpose:
+      name: X-Access-Purpose
+      in: header
+      required: true
+      description: |
+        Purpose of data access. Required for all PHI data access.
+
+        - **REGISTRATION**: Patient registration workflow
+        - **TREATMENT**: Clinical care delivery
+        - **BILLING**: Billing and insurance
+        - **AUDIT**: Compliance review
+        - **EMERGENCY**: Emergency override (requires justification)
+      schema:
+        type: string
+        enum:
+          - REGISTRATION
+          - TREATMENT
+          - BILLING
+          - AUDIT
+          - EMERGENCY
+
+    X-Emergency-Justification:
+      name: X-Emergency-Justification
+      in: header
+      required: false
+      description: |
+        Required when X-Access-Purpose is EMERGENCY.
+        Must be at least 10 characters explaining the emergency.
+      schema:
+        type: string
+        minLength: 10
+
+    Page:
+      name: page
+      in: query
+      description: Page number (0-indexed)
+      schema:
+        type: integer
+        default: 0
+        minimum: 0
+
+    Size:
+      name: size
+      in: query
+      description: Page size
+      schema:
+        type: integer
+        default: 20
+        minimum: 1
+        maximum: 100
+
+  responses:
+    Unauthorized:
+      description: Authentication required or token expired
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: AUTHENTICATION_ERROR
+              message: Token expired or invalid
+              timestamp: "2026-02-07T10:30:00Z"
+              traceId: abc123
+
+    Forbidden:
+      description: User lacks permission for this action
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: AUTHORIZATION_ERROR
+              message: User with role FRONT_DESK is not permitted to DELETE on patients
+              details:
+                policy: data.rbac.can_access
+                role: FRONT_DESK
+                resource: patients
+                action: DELETE
+                requiredRoles:
+                  - ADMIN
+              timestamp: "2026-02-07T10:30:00Z"
+              traceId: abc123
+
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    ValidationError:
+      description: Validation error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    TooManyRequests:
+      description: Rate limit exceeded
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+      headers:
+        Retry-After:
+          description: Seconds until rate limit resets
+          schema:
+            type: integer
+
+    ObligationRequired:
+      description: Obligation not satisfied
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: OBLIGATION_NOT_SATISFIED
+              message: Emergency access requires justification (minimum 10 characters)
+              details:
+                unsatisfiedObligations:
+                  - id: OBL-001
+                    name: EMERGENCY_JUSTIFICATION
+                    description: Provide reason for emergency access
+                    requiredHeader: X-Emergency-Justification
+              timestamp: "2026-02-07T10:30:00Z"
+              traceId: abc123
+
+  schemas:
+    LoginRequest:
+      type: object
+      required:
+        - username
+        - password
+      properties:
+        username:
+          type: string
+          minLength: 3
+          maxLength: 50
+        password:
+          type: string
+          minLength: 8
+          format: password
+
+    LoginResponse:
+      type: object
+      required:
+        - token
+        - expiresIn
+        - user
+      properties:
+        token:
+          type: string
+          description: JWT access token
+        expiresIn:
+          type: integer
+          description: Token expiration in seconds
+          examples:
+            - 900
+        user:
+          $ref: '#/components/schemas/UserInfo'
+
+    UserInfo:
+      type: object
+      required:
+        - id
+        - username
+        - fullName
+        - role
+      properties:
+        id:
+          type: string
+          format: uuid
+        username:
+          type: string
+        fullName:
+          type: string
+        role:
+          $ref: '#/components/schemas/Role'
+
+    UserInfoWithPermissions:
+      allOf:
+        - $ref: '#/components/schemas/UserInfo'
+        - type: object
+          properties:
+            permissions:
+              $ref: '#/components/schemas/UserPermissions'
+
+    Role:
+      type: string
+      enum:
+        - FRONT_DESK
+        - NURSE
+        - DOCTOR
+        - ADMIN
+      description: |
+        User role determining base permissions:
+        - **FRONT_DESK**: Patient registration and check-in
+        - **NURSE**: Clinical support and visit updates
+        - **DOCTOR**: Patient care and treatment
+        - **ADMIN**: Full system access
+
+    Purpose:
+      type: string
+      enum:
+        - REGISTRATION
+        - TREATMENT
+        - BILLING
+        - AUDIT
+        - EMERGENCY
+      description: |
+        Purpose of data access, affects field visibility:
+        - **REGISTRATION**: Full access to patient demographics
+        - **TREATMENT**: Access to clinical information
+        - **BILLING**: Limited to billing-relevant fields
+        - **AUDIT**: Read-only access for compliance
+        - **EMERGENCY**: Full access with audit logging
+
+    UserPermissions:
+      type: object
+      required:
+        - role
+        - allowedActions
+        - allowedDatasets
+      properties:
+        role:
+          $ref: '#/components/schemas/Role'
+        allowedActions:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+              enum:
+                - CREATE
+                - READ
+                - UPDATE
+                - DELETE
+          examples:
+            - patients:
+                - CREATE
+                - READ
+                - UPDATE
+              visits:
+                - CREATE
+                - READ
+        allowedDatasets:
+          type: array
+          items:
+            type: string
+          examples:
+            - - DS-001
+              - DS-002
+              - DS-004
+              - DS-005
+        allowedPurposes:
+          type: array
+          items:
+            $ref: '#/components/schemas/Purpose'
+        uiComponents:
+          type: object
+          additionalProperties:
+            type: boolean
+          description: Map of UI component IDs to visibility
+          examples:
+            - registerPatientBtn: true
+              deletePatientBtn: false
+              viewAuditLogs: false
+
+    PolicyCheckRequest:
+      type: object
+      required:
+        - resource
+        - action
+      properties:
+        resource:
+          type: string
+          description: Resource type (patients, visits, etc.)
+        action:
+          type: string
+          enum:
+            - CREATE
+            - READ
+            - UPDATE
+            - DELETE
+        purpose:
+          $ref: '#/components/schemas/Purpose'
+        resourceId:
+          type: string
+          description: Specific resource ID if applicable
+
+    PolicyCheckResponse:
+      type: object
+      required:
+        - allowed
+      properties:
+        allowed:
+          type: boolean
+        reason:
+          type: string
+          description: Explanation if denied
+        obligations:
+          type: array
+          items:
+            $ref: '#/components/schemas/Obligation'
+          description: Actions required before access is granted
+
+    Obligation:
+      type: object
+      required:
+        - id
+        - name
+        - satisfied
+      properties:
+        id:
+          type: string
+          examples:
+            - OBL-001
+        name:
+          type: string
+          examples:
+            - EMERGENCY_JUSTIFICATION
+        description:
+          type: string
+        satisfied:
+          type: boolean
+        requiredHeader:
+          type: string
+
+    CreatePatientRequest:
+      type: object
+      required:
+        - fullName
+        - dateOfBirth
+        - phone
+      properties:
+        fullName:
+          type: string
+          minLength: 2
+          maxLength: 200
+        dateOfBirth:
+          type: string
+          format: date
+        gender:
+          $ref: '#/components/schemas/Gender'
+        phone:
+          type: string
+          pattern: '^[\d\s\-\+\(\)]+$'
+        email:
+          type:
+            - string
+            - "null"
+          format: email
+        address:
+          type:
+            - string
+            - "null"
+          maxLength: 500
+        emergencyContactName:
+          type:
+            - string
+            - "null"
+          maxLength: 200
+        emergencyContactPhone:
+          type:
+            - string
+            - "null"
+          pattern: '^[\d\s\-\+\(\)]+$'
+
+    UpdatePatientRequest:
+      type: object
+      properties:
+        fullName:
+          type: string
+          minLength: 2
+          maxLength: 200
+        dateOfBirth:
+          type: string
+          format: date
+        gender:
+          $ref: '#/components/schemas/Gender'
+        phone:
+          type: string
+          pattern: '^[\d\s\-\+\(\)]+$'
+        email:
+          type:
+            - string
+            - "null"
+          format: email
+        address:
+          type:
+            - string
+            - "null"
+          maxLength: 500
+        emergencyContactName:
+          type:
+            - string
+            - "null"
+          maxLength: 200
+        emergencyContactPhone:
+          type:
+            - string
+            - "null"
+          pattern: '^[\d\s\-\+\(\)]+$'
+
+    Gender:
+      type: string
+      enum:
+        - MALE
+        - FEMALE
+        - OTHER
+        - PREFER_NOT_TO_SAY
+
+    Patient:
+      type: object
+      required:
+        - id
+        - patientId
+        - fullName
+        - dateOfBirth
+        - phone
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        patientId:
+          type: string
+          description: Human-readable patient ID (PAT-{uuid})
+        fullName:
+          type: string
+          description: May be masked (***) based on access purpose
+        dateOfBirth:
+          type: string
+          format: date
+          description: May be masked (****-**-**) based on access purpose
+        gender:
+          $ref: '#/components/schemas/Gender'
+        phone:
+          type: string
+          description: May be masked (***-***-****) based on access purpose
+        email:
+          type:
+            - string
+            - "null"
+        address:
+          type:
+            - string
+            - "null"
+        emergencyContactName:
+          type:
+            - string
+            - "null"
+        emergencyContactPhone:
+          type:
+            - string
+            - "null"
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type:
+            - string
+            - "null"
+          format: date-time
+
+    PatientDetail:
+      allOf:
+        - $ref: '#/components/schemas/Patient'
+        - type: object
+          properties:
+            recentVisits:
+              type: array
+              items:
+                $ref: '#/components/schemas/Visit'
+              maxItems: 5
+
+    PatientSearchResponse:
+      type: object
+      required:
+        - content
+        - page
+        - size
+        - totalElements
+        - totalPages
+      properties:
+        content:
+          type: array
+          items:
+            $ref: '#/components/schemas/PatientSummary'
+        page:
+          type: integer
+        size:
+          type: integer
+        totalElements:
+          type: integer
+        totalPages:
+          type: integer
+
+    PatientSummary:
+      type: object
+      required:
+        - id
+        - patientId
+        - fullName
+        - dateOfBirth
+        - phone
+      properties:
+        id:
+          type: string
+          format: uuid
+        patientId:
+          type: string
+        fullName:
+          type: string
+        dateOfBirth:
+          type: string
+          format: date
+        phone:
+          type: string
+
+    DuplicateWarningResponse:
+      type: object
+      required:
+        - warning
+        - potentialDuplicates
+      properties:
+        warning:
+          type: string
+        potentialDuplicates:
+          type: array
+          items:
+            $ref: '#/components/schemas/PatientSummary'
+        proceedUrl:
+          type: string
+          format: uri
+          description: URL to create anyway with force=true
+
+    CreateVisitRequest:
+      type: object
+      required:
+        - visitDate
+        - departmentId
+        - doctorId
+      properties:
+        visitDate:
+          type: string
+          format: date
+        departmentId:
+          type: string
+          format: uuid
+        doctorId:
+          type: string
+          format: uuid
+        notes:
+          type:
+            - string
+            - "null"
+          maxLength: 1000
+
+    UpdateVisitRequest:
+      type: object
+      properties:
+        visitDate:
+          type: string
+          format: date
+        departmentId:
+          type: string
+          format: uuid
+        doctorId:
+          type: string
+          format: uuid
+        notes:
+          type:
+            - string
+            - "null"
+          maxLength: 1000
+        status:
+          $ref: '#/components/schemas/VisitStatus'
+
+    VisitStatus:
+      type: string
+      enum:
+        - SCHEDULED
+        - CHECKED_IN
+        - IN_PROGRESS
+        - COMPLETED
+        - CANCELLED
+
+    Visit:
+      type: object
+      required:
+        - id
+        - visitDate
+        - department
+        - doctor
+        - status
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        visitDate:
+          type: string
+          format: date
+        department:
+          $ref: '#/components/schemas/Department'
+        doctor:
+          $ref: '#/components/schemas/Doctor'
+        notes:
+          type:
+            - string
+            - "null"
+        status:
+          $ref: '#/components/schemas/VisitStatus'
+        createdAt:
+          type: string
+          format: date-time
+
+    VisitListResponse:
+      type: object
+      required:
+        - content
+        - page
+        - size
+        - totalElements
+        - totalPages
+      properties:
+        content:
+          type: array
+          items:
+            $ref: '#/components/schemas/Visit'
+        page:
+          type: integer
+        size:
+          type: integer
+        totalElements:
+          type: integer
+        totalPages:
+          type: integer
+
+    Department:
+      type: object
+      required:
+        - id
+        - name
+        - code
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        code:
+          type: string
+
+    Doctor:
+      type: object
+      required:
+        - id
+        - name
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        department:
+          $ref: '#/components/schemas/Department'
+
+    AuditLogEntry:
+      type: object
+      required:
+        - id
+        - timestamp
+        - userId
+        - action
+        - result
+      properties:
+        id:
+          type: string
+          format: uuid
+        timestamp:
+          type: string
+          format: date-time
+        userId:
+          type: string
+          format: uuid
+        username:
+          type: string
+        action:
+          type: string
+        resourceType:
+          type: string
+        resourceId:
+          type: string
+        result:
+          type: string
+          enum:
+            - ALLOWED
+            - DENIED
+        policyDecision:
+          type: object
+          properties:
+            query:
+              type: string
+            decision:
+              type: boolean
+            purpose:
+              $ref: '#/components/schemas/Purpose'
+            dataset:
+              type: string
+        sourceIp:
+          type: string
+
+    AuditLogResponse:
+      type: object
+      required:
+        - content
+        - page
+        - size
+        - totalElements
+        - totalPages
+      properties:
+        content:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditLogEntry'
+        page:
+          type: integer
+        size:
+          type: integer
+        totalElements:
+          type: integer
+        totalPages:
+          type: integer
+
+    ComplianceReport:
+      type: object
+      required:
+        - reportType
+        - generatedAt
+        - period
+      properties:
+        reportType:
+          type: string
+        generatedAt:
+          type: string
+          format: date-time
+        period:
+          type: object
+          properties:
+            start:
+              type: string
+              format: date-time
+            end:
+              type: string
+              format: date-time
+        summary:
+          type: object
+          additionalProperties: true
+        details:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+
+    AuditWebhookPayload:
+      type: object
+      required:
+        - eventType
+        - timestamp
+        - event
+      properties:
+        eventType:
+          type: string
+          enum:
+            - EMERGENCY_ACCESS
+            - HIGH_SENSITIVITY_ACCESS
+            - DATA_EXPORT
+        timestamp:
+          type: string
+          format: date-time
+        event:
+          $ref: '#/components/schemas/AuditLogEntry'
+
+    PolicyViolationWebhookPayload:
+      type: object
+      required:
+        - timestamp
+        - userId
+        - attemptedAction
+        - denialReason
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+        userId:
+          type: string
+          format: uuid
+        username:
+          type: string
+        role:
+          $ref: '#/components/schemas/Role'
+        attemptedAction:
+          type: object
+          properties:
+            resource:
+              type: string
+            action:
+              type: string
+            resourceId:
+              type: string
+        denialReason:
+          type: string
+        sourceIp:
+          type: string
+
+    ErrorResponse:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          type: object
+          required:
+            - code
+            - message
+            - timestamp
+          properties:
+            code:
+              type: string
+              enum:
+                - VALIDATION_ERROR
+                - AUTHENTICATION_ERROR
+                - AUTHORIZATION_ERROR
+                - POLICY_VIOLATION
+                - OBLIGATION_NOT_SATISFIED
+                - NOT_FOUND
+                - CONFLICT
+                - RATE_LIMIT_EXCEEDED
+                - INTERNAL_ERROR
+            message:
+              type: string
+            details:
+              oneOf:
+                - type: array
+                  items:
+                    type: object
+                    properties:
+                      field:
+                        type: string
+                      message:
+                        type: string
+                - type: object
+                  additionalProperties: true
+            timestamp:
+              type: string
+              format: date-time
+            traceId:
+              type: string
